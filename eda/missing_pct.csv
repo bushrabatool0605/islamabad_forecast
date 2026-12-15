@@ -1,0 +1,12 @@
+,missing_%
+timestamp,0.0
+ow_temp,0.0
+ow_humidity,0.0
+ow_wind_speed,0.0
+ow_wind_deg,0.0
+ow_rain_1h,0.0
+ow_pm25,0.0
+ow_pm10,0.0
+aqicn_aqi,0.0
+om_uv_index,0.0
+om_rain_prob,0.0

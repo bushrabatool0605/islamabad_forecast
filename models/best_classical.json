@@ -1,0 +1,10 @@
+{
+  "aqi": "ridge",
+  "temperature": "naive_24h",
+  "precipitation": "ridge",
+  "rain_prob": "naive_24h",
+  "humidity": "ridge",
+  "uv_index": "ridge",
+  "wind_speed": "naive_24h",
+  "wind_direction": "ridge"
+}

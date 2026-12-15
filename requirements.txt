@@ -1,0 +1,17 @@
+requests
+python-dotenv
+pandas
+numpy
+scikit-learn
+statsmodels
+prophet
+tensorflow
+shap
+lime
+hopsworks
+langgraph
+groq
+streamlit
+plotly
+matplotlib
+seaborn
