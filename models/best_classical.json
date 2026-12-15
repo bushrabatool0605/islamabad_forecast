@@ -1,10 +1,10 @@
 {
-  "aqi": "ridge",
-  "temperature": "naive_24h",
+  "aqi": "ridge_delta",
+  "temperature": "ridge_delta",
   "precipitation": "ridge",
-  "rain_prob": "naive_24h",
-  "humidity": "ridge",
-  "uv_index": "ridge",
-  "wind_speed": "naive_24h",
-  "wind_direction": "ridge"
+  "rain_prob": "ridge_delta",
+  "humidity": "ridge_delta",
+  "uv_index": "random_forest_delta",
+  "wind_speed": "ridge_delta",
+  "wind_direction": "ridge_delta"
 }

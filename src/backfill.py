@@ -6,42 +6,47 @@ from config import LAT, LON, HORIZON_HOURS
 from features import build_features, METRICS, RAW_CSV, ROOT
 
 PROCESSED = ROOT / "data" / "processed"
-DAYS = 90  # Open-Meteo allows up to ~92 past days on these endpoints
+DAYS = 365        # 1 year of history so models see all seasons
+RECENT_DAYS = 10  # forecast API covers the last days that ERA5 (archive) does not have yet
 
 
-def _hourly(url, variables, **extra):
+def _get(url, variables, **params):
     r = requests.get(url, params={
         "latitude": LAT, "longitude": LON, "hourly": ",".join(variables),
-        "past_days": DAYS, "forecast_days": 1, "timezone": "UTC", **extra}, timeout=60)
-    r.raise_for_status()
-    h = r.json()["hourly"]
-    df = pd.DataFrame(h)
-    df["timestamp"] = pd.to_datetime(df.pop("time"), utc=True)
-    return df.set_index("timestamp")
-
-
-def _archive(start, end):
-    """ERA5 historical weather (Archive API) for the older part the forecast API does not cover."""
-    r = requests.get("https://archive-api.open-meteo.com/v1/archive", params={
-        "latitude": LAT, "longitude": LON, "start_date": start, "end_date": end,
-        "hourly": "temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,wind_direction_10m",
-        "wind_speed_unit": "ms", "timezone": "UTC"}, timeout=60)
+        "timezone": "UTC", **params}, timeout=120)
     r.raise_for_status()
     df = pd.DataFrame(r.json()["hourly"])
     df["timestamp"] = pd.to_datetime(df.pop("time"), utc=True)
     return df.set_index("timestamp")
 
 
+def _hourly(url, variables, **extra):
+    """Recent days (past_days) - forecast-type endpoints."""
+    return _get(url, variables, past_days=RECENT_DAYS, forecast_days=1, **extra)
+
+
+def _range(url, variables, start, end, **extra):
+    """Long history between two dates."""
+    return _get(url, variables, start_date=str(start), end_date=str(end), **extra)
+
+
+def _archive(start, end):
+    """ERA5 historical weather (Archive API) for the older part."""
+    return _range("https://archive-api.open-meteo.com/v1/archive",
+                  ["temperature_2m", "relative_humidity_2m", "precipitation", "wind_speed_10m", "wind_direction_10m"],
+                  start, end, wind_speed_unit="ms")
+
+
 def fetch_history() -> pd.DataFrame:
     """Return history in the SAME raw schema as fetch.py (so features.py works unchanged)."""
+    today = datetime.now(timezone.utc).date()
     w = _hourly("https://api.open-meteo.com/v1/forecast",
                 ["temperature_2m", "relative_humidity_2m", "precipitation",
                  "precipitation_probability", "wind_speed_10m", "wind_direction_10m"],
                 wind_speed_unit="ms")  # m/s, same unit as OpenWeather
-    today = datetime.now(timezone.utc).date()
     w = w.combine_first(_archive(today - timedelta(days=DAYS), today - timedelta(days=7)))
-    a = _hourly("https://air-quality-api.open-meteo.com/v1/air-quality",
-                ["pm10", "pm2_5", "us_aqi", "uv_index"])
+    a = _range("https://air-quality-api.open-meteo.com/v1/air-quality",
+               ["pm10", "pm2_5", "us_aqi", "uv_index"], today - timedelta(days=DAYS), today)
     df = w.join(a, how="outer")
     now = pd.Timestamp(datetime.now(timezone.utc)).floor("h")
     df = df[df.index <= now]  # drop future hours

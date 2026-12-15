@@ -1,5 +1,4 @@
-"""Train baseline, SARIMAX/Prophet, Ridge/RF, LSTM; time split; register best model."""
-"""Training pipeline, part 1: naive baseline + Ridge + RandomForest.
+"""Training pipeline, part 1: naive baseline + Ridge + RandomForest (direct and delta versions).
 Time-based split, metrics (RMSE / MAE / R2) for every metric, comparison against the naive 24h baseline.
 Usage:  python train.py --source local        (reads data/processed/training.csv)
         python train.py --source hopsworks    (reads the feature group; run where Hopsworks ports are open, e.g. Colab)
@@ -106,13 +105,19 @@ def main(source):
 
     results = {"naive_24h": evaluate(predict_naive(val), val)}
     fitted = {}
-    for name in ("ridge", "random_forest"):
-        fitted[name], preds = {}, {}
-        for t in REG_TARGETS:
-            model = make_model(name).fit(train[feats], train[f"target_{t}"])
-            fitted[name][t] = model
-            preds[t] = _clip(t, model.predict(val[feats]))
-        results[name] = evaluate(preds, val)
+    # "direct": predict the future value.  "delta": predict the CHANGE vs the current value
+    # (future = current + predicted change). Delta models cope much better with trends / level shifts.
+    for base in ("ridge", "random_forest"):
+        for delta in (False, True):
+            key = base + ("_delta" if delta else "")
+            fitted[key], preds = {}, {}
+            for t in REG_TARGETS:
+                y = train[f"target_{t}"] - (train[t] if delta else 0)
+                model = make_model(base).fit(train[feats], y)
+                fitted[key][t] = model
+                preds[t] = _clip(t, model.predict(val[feats]) + (val[t].values if delta else 0))
+            results[key] = evaluate(preds, val)
+            print(f"trained {key}")
 
     rows = [{"metric": m, "model": mdl, **res[m]} for mdl, res in results.items() for m in METRICS]
     table = pd.DataFrame(rows)
@@ -121,7 +126,7 @@ def main(source):
     print("\nValidation RMSE (lower is better; wind_direction in degrees, circular):")
     print(rmse.round(3).to_string())
     best = rmse.idxmin(axis=1)
-    gain = (1 - rmse.min(axis=1) / rmse["naive_24h"]) * 100
+    gain = ((1 - rmse.min(axis=1) / rmse["naive_24h"]) * 100).replace([np.inf, -np.inf], np.nan)
     print("\nBest model per metric and improvement over naive baseline:")
     print(pd.DataFrame({"best": best, "improvement_vs_naive_%": gain.round(1)}).to_string())
 
