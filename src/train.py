@@ -30,6 +30,9 @@ VAL_FRACTION = 0.2          # last 20% of time = validation
 PURGE_HOURS = 24            # gap so train targets never overlap the validation period
 EVAL_STEP = 6               # evaluate every model on every 6th validation hour (same rows for all models)
 SARIMAX_FIT_HOURS = 24 * 60 # SARIMAX is fitted on the last 60 days of the training period (speed)
+SARIMAX_ORDER = (1, 0, 1)
+SARIMAX_SEASONAL = (1, 1, 0, 24)
+SARIMAX_WINDOW = 24 * 30    # at forecast time the saved parameters are applied to the last 30 days of data
 LSTM_WINDOW = 24            # LSTM looks at the last 24 hours
 
 # wind direction is an angle -> model its sin/cos, convert back to degrees afterwards
@@ -126,15 +129,17 @@ def run_classical(train, val, feats):
 
 def run_sarimax(df, cut, origins, run_dir):
     """Statistical model. One SARIMAX per series, daily seasonality (24h).
-    For each evaluation hour t the model state is advanced to t (no refit) and forecasts t+24."""
+    For each evaluation hour t the model state is advanced to t (no refit) and forecasts t+24.
+    The fitted parameters are saved as JSON; forecast.py re-applies them to the latest data."""
     from statsmodels.tsa.statespace.sarimax import SARIMAX
     train_end = cut - PURGE_HOURS
-    preds = {}
+    preds, params = {}, {}
     for t in REG_TARGETS:
         y = df[t].values.astype(float)
-        res = SARIMAX(y[max(0, train_end - SARIMAX_FIT_HOURS):train_end], order=(1, 0, 1),
-                      seasonal_order=(1, 1, 0, 24), enforce_stationarity=False,
+        res = SARIMAX(y[max(0, train_end - SARIMAX_FIT_HOURS):train_end], order=SARIMAX_ORDER,
+                      seasonal_order=SARIMAX_SEASONAL, enforce_stationarity=False,
                       enforce_invertibility=False).fit(disp=False, maxiter=60)
+        params[t] = [float(p) for p in res.params]
         done, out = train_end, []
         for o in origins:
             if o + 1 > done:
@@ -142,8 +147,9 @@ def run_sarimax(df, cut, origins, run_dir):
                 done = o + 1
             out.append(res.forecast(24)[-1])
         preds[t] = _clip(t, np.array(out))
-        res.save(str(run_dir / f"sarimax_{t}.pkl"), remove_data=True)
         print(f"  sarimax fitted: {t}")
+    json.dump({"order": list(SARIMAX_ORDER), "seasonal_order": list(SARIMAX_SEASONAL),
+               "window": SARIMAX_WINDOW, "params": params}, open(run_dir / "sarimax_params.json", "w"))
     return preds
 
 
