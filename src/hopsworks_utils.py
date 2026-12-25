@@ -6,7 +6,7 @@ from features import RAW_CSV, ROOT
 
 load_dotenv()
 PROCESSED = ROOT / "data" / "processed"
-RAW_FG, FEATURE_FG, VERSION = "weather_aqi_raw", "weather_features", 2
+RAW_FG, FEATURE_FG, VERSION = "weather_aqi_raw", "weather_features", 3
 
 
 def _clean_host(h):
@@ -38,6 +38,10 @@ def _to_hops(df: pd.DataFrame) -> pd.DataFrame:
         df = df.reset_index()
     df["ts"] = pd.to_datetime(df["ts"], utc=True).dt.tz_localize(None)
     df.columns = [c.lower() for c in df.columns]
+    # Hopsworks fixes the column types of a feature group on first insert. APIs return whole numbers
+    # as ints one hour and floats the next, so every non-time column is always sent as float64.
+    num = [c for c in df.columns if c != "ts"]
+    df[num] = df[num].apply(pd.to_numeric, errors="coerce").astype("float64")
     return df
 
 
