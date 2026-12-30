@@ -57,14 +57,14 @@ def _fg(fs, name, desc):
         primary_key=["ts"], event_time="ts", online_enabled=True)
 
 
-def upload_raw(fs, raw: pd.DataFrame):
+def upload_raw(fs, raw: pd.DataFrame, wait=True):
     fg = _fg(fs, RAW_FG, "Raw hourly observations (OpenWeather, AQICN, Open-Meteo) for Islamabad")
-    fg.insert(_to_hops(raw), write_options={"wait_for_job": True})
+    fg.insert(_to_hops(raw), write_options={"wait_for_job": wait})
 
 
-def upload_features(fs, feats: pd.DataFrame):
+def upload_features(fs, feats: pd.DataFrame, wait=True):
     fg = _fg(fs, FEATURE_FG, "Engineered features + 24h-ahead targets (newest 24h have NaN targets)")
-    fg.insert(_to_hops(feats), write_options={"wait_for_job": True})
+    fg.insert(_to_hops(feats), write_options={"wait_for_job": wait})
 
 
 def read_features(fs) -> pd.DataFrame:

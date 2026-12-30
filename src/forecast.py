@@ -113,6 +113,9 @@ def forecast(df: pd.DataFrame, registry=None) -> pd.DataFrame:
     n = len(df)
     if n < HORIZON + LSTM_WINDOW:
         raise ValueError(f"need at least {HORIZON + LSTM_WINDOW} feature rows, got {n}")
+    tail = df.index[-(HORIZON + LSTM_WINDOW - 1):]
+    if not (pd.Series(tail).diff().dropna() == pd.Timedelta(hours=1)).all():
+        raise ValueError("gap in the last 47 hourly feature rows (data outage): forecasting resumes when 47 continuous hours exist")
     pos = np.arange(n - HORIZON, n)
     created = datetime.now(timezone.utc).isoformat(timespec="seconds")
     rows = []
