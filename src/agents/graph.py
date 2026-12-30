@@ -99,7 +99,9 @@ def _safe(agent):
 # ----------------------------------------------------------------------------- nodes (the four agents)
 @_safe("forecast_agent")
 def forecast_node(state):
-    df = fc_mod.load_feature_table(state["source"])
+    df = state.get("features")                            # the hourly job passes the freshly built table
+    if df is None:
+        df = fc_mod.load_feature_table(state["source"])
     out = fc_mod.forecast(df)
     fc_mod.save_forecast(out)                              # appends to the Forecast Ledger
     fb = out[out["status"] == "fallback"]["metric"].unique().tolist()
@@ -160,10 +162,12 @@ def build_graph():
     return g.compile()
 
 
-def run_graph(source="local", force_report=False):
+def run_graph(source="local", force_report=False, features_df=None):
     now = datetime.now(timezone.utc)
     state = {"source": source, "run_id": now.strftime("%Y%m%d_%H%M%S"), "now": now.isoformat(timespec="seconds"),
              "force_report": force_report, "ledger_state": load_ledger_state(), "errors": [], "alerts": []}
+    if features_df is not None:
+        state["features"] = features_df
     final = build_graph().invoke(state)
     ls = dict(final.get("ledger_state", {}))
     alert_ok = not any(e.startswith(("alert_agent", "forecast_agent")) for e in final.get("errors", []))

@@ -93,8 +93,8 @@ def model_drift(df: pd.DataFrame, ledger: pd.DataFrame, registry: dict):
     if ledger is None or ledger.empty:
         return [{"metric": m, "drift_type": "model", "score": np.nan, "threshold": ERROR_RATIO_THRESHOLD} for m in METRICS]
     led = ledger.copy()
-    led["target_time"] = pd.to_datetime(led["target_time"], utc=True)
-    led["observed_at"] = pd.to_datetime(led["observed_at"], utc=True)
+    led["target_time"] = pd.to_datetime(led["target_time"], utc=True, format="mixed")     # ledger rows come in several ISO styles
+    led["observed_at"] = pd.to_datetime(led["observed_at"], utc=True, format="mixed")
     if "status" in led:
         led = led[led["status"] == "ok"]
     led = led.drop_duplicates(["metric", "observed_at", "target_time"], keep="last")

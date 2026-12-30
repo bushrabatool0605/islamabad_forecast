@@ -86,9 +86,15 @@ class LocalStore:
 
 
 class HopsStore:
-    def __init__(self):
-        from hopsworks_utils import connect
-        self.project, self.fs = connect()
+    def __init__(self, project=None, fs=None):
+        if fs is None:
+            from hopsworks_utils import connect
+            project, fs = connect()
+        self.project, self.fs = project, fs
+
+    def read_features(self):
+        from hopsworks_utils import read_features
+        return read_features(self.fs)
 
     def read_raw(self):
         from hopsworks_utils import read_raw
