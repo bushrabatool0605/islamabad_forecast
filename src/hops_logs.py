@@ -17,7 +17,9 @@ import pandas as pd
 from features import ROOT
 
 LOG_DIR = ROOT / "logs"
-LEDGER_FG, LOGS_FG, VERSION = "forecast_ledger", "pipeline_logs", 1
+LEDGER_FG, LOGS_FG = "forecast_ledger", "pipeline_logs"
+from hopsworks_utils import WRITE_MODE, fg_options
+VERSION = 2 if WRITE_MODE == "stream" else 1
 LEDGER_FILE = LOG_DIR / "forecast_ledger.csv"
 STATE_FILE = LOG_DIR / "ledger_state.json"
 LOG_FILES = {t: LOG_DIR / f"{t}.csv" for t in
@@ -74,7 +76,7 @@ class HopsLogStore:
 
     def _fg(self, name, desc, pk):
         return self.fs.get_or_create_feature_group(name=name, version=VERSION, description=desc, primary_key=[pk],
-                                                   event_time="ts", online_enabled=True)
+                                                   event_time="ts", online_enabled=True, **fg_options())
 
     def _read(self, fg, since):
         try:

@@ -6,7 +6,16 @@ from features import RAW_CSV, ROOT
 
 load_dotenv()
 PROCESSED = ROOT / "data" / "processed"
-RAW_FG, FEATURE_FG, VERSION = "weather_aqi_raw", "weather_features", 3
+# HOPS_WRITE_MODE=stream (in .env) = write through Kafka (HUDI + streaming API): the Python client then never
+# has to reach the HopsFS/HDFS ports directly. Default = direct Delta write (works from Colab / most clouds).
+WRITE_MODE = os.getenv("HOPS_WRITE_MODE", "delta").lower()
+RAW_FG, FEATURE_FG = "weather_aqi_raw", "weather_features"
+VERSION = 4 if WRITE_MODE == "stream" else 3
+
+
+def fg_options():
+    """Extra arguments for get_or_create_feature_group depending on the write mode."""
+    return {"time_travel_format": "HUDI", "stream": True} if WRITE_MODE == "stream" else {}
 
 
 def _clean_host(h):
@@ -54,7 +63,7 @@ def _from_hops(df: pd.DataFrame) -> pd.DataFrame:
 def _fg(fs, name, desc):
     return fs.get_or_create_feature_group(
         name=name, version=VERSION, description=desc,
-        primary_key=["ts"], event_time="ts", online_enabled=True)
+        primary_key=["ts"], event_time="ts", online_enabled=True, **fg_options())
 
 
 def upload_raw(fs, raw: pd.DataFrame, wait=True):
