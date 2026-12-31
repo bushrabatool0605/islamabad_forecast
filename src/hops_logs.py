@@ -38,6 +38,7 @@ def _key(*parts):
 
 # ----------------------------------------------------------------------------- conversions
 def ledger_to_hops(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.drop_duplicates(["created_at", "metric", "target_time"])
     out = pd.DataFrame({
         "key": [_key(a, b, c) for a, b, c in zip(df["created_at"], df["metric"], df["target_time"])],
         "ts": _naive_utc(df["created_at"]), "observed_at": _naive_utc(df["observed_at"]),
@@ -66,7 +67,7 @@ def logs_to_hops(rows) -> pd.DataFrame:
         ts = (now if pd.isna(ts) else ts).tz_convert("UTC").tz_localize(None)
         payload = json.dumps(rec, default=str, sort_keys=True)
         out.append({"log_id": _key(log_type, payload), "ts": ts, "log_type": log_type, "payload": payload})
-    return pd.DataFrame(out, columns=["log_id", "ts", "log_type", "payload"])
+    return pd.DataFrame(out, columns=["log_id", "ts", "log_type", "payload"]).drop_duplicates("log_id")   # no duplicate keys in one batch
 
 
 # ----------------------------------------------------------------------------- stores

@@ -66,14 +66,40 @@ def _fg(fs, name, desc):
         primary_key=["ts"], event_time="ts", online_enabled=True, **fg_options())
 
 
+def _drop_existing(fs, name, df: pd.DataFrame) -> pd.DataFrame:
+    """Insert-only writes: rows whose timestamp is already stored are skipped. Hudi crashes when it has to UPDATE
+    an existing row (ClassCastException in its event-time merger), and an hourly job must be safe to repeat."""
+    df = df.drop_duplicates("ts", keep="last")
+    try:
+        existing = fs.get_feature_group(name, VERSION).select(["ts"]).read()
+    except Exception:                                   # feature group does not exist yet / is empty
+        return df
+    have = set(pd.to_datetime(existing["ts"], utc=True).dt.tz_localize(None))
+    return df[~df["ts"].isin(have)]
+
+
 def upload_raw(fs, raw: pd.DataFrame, wait=True):
+    df = _drop_existing(fs, RAW_FG, _to_hops(raw))
+    if df.empty:
+        print("  raw: nothing new to store")
+        return
     fg = _fg(fs, RAW_FG, "Raw hourly observations (OpenWeather, AQICN, Open-Meteo) for Islamabad")
-    fg.insert(_to_hops(raw), write_options={"wait_for_job": wait})
+    fg.insert(df, write_options={"wait_for_job": wait})
+    print(f"  raw: stored {len(df)} new rows")
 
 
 def upload_features(fs, feats: pd.DataFrame, wait=True):
-    fg = _fg(fs, FEATURE_FG, "Engineered features + 24h-ahead targets (newest 24h have NaN targets)")
-    fg.insert(_to_hops(feats), write_options={"wait_for_job": wait})
+    """Only rows whose 24h-ahead target is known are stored (each row exactly once, when it matures).
+    The newest 24 hours have no target yet; they are rebuilt from the raw data every hour for forecasting."""
+    df = _to_hops(feats)
+    df = df.dropna(subset=[c for c in df.columns if c.startswith("target_")])
+    df = _drop_existing(fs, FEATURE_FG, df)
+    if df.empty:
+        print("  features: nothing new to store")
+        return
+    fg = _fg(fs, FEATURE_FG, "Engineered features + 24h-ahead targets (one row per hour, stored once its target is known)")
+    fg.insert(df, write_options={"wait_for_job": wait})
+    print(f"  features: stored {len(df)} new rows")
 
 
 def read_features(fs) -> pd.DataFrame:
