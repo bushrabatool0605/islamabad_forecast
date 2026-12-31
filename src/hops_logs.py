@@ -53,7 +53,7 @@ def ledger_from_hops(df: pd.DataFrame) -> pd.DataFrame:
                         "metric": df["metric"], "forecast": df["forecast"], "model": df["model"], "run": df["run"],
                         "status": df["status"], "note": df["note"]})
     for c in ("created_at", "observed_at", "target_time"):
-        out[c] = pd.to_datetime(out[c]).dt.tz_localize("UTC").dt.strftime("%Y-%m-%dT%H:%M:%S+00:00")
+        out[c] = pd.to_datetime(out[c], utc=True).dt.strftime("%Y-%m-%dT%H:%M:%S+00:00")
     return out.sort_values("created_at")
 
 
@@ -83,7 +83,7 @@ class HopsLogStore:
             return fg.select_all().filter(fg.get_feature("ts") >= since).read()
         except Exception:                                   # filter syntax differs between versions: read all, filter here
             df = fg.read()
-            return df[pd.to_datetime(df["ts"]) >= since]
+            return df[pd.to_datetime(df["ts"], utc=True).dt.tz_localize(None) >= since]
 
     def read_ledger(self, since):
         return self._read(self._fg(LEDGER_FG, "Forecast Ledger: every forecast of every run", "key"), since)

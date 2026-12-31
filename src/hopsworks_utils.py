@@ -56,7 +56,7 @@ def _to_hops(df: pd.DataFrame) -> pd.DataFrame:
 
 def _from_hops(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    df["ts"] = pd.to_datetime(df["ts"]).dt.tz_localize("UTC")
+    df["ts"] = pd.to_datetime(df["ts"], utc=True)      # works whether Hopsworks returns naive or tz-aware times
     return df.sort_values("ts").set_index("ts").rename_axis("timestamp")
 
 
