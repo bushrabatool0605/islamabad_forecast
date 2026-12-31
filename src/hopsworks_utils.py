@@ -10,7 +10,28 @@ PROCESSED = ROOT / "data" / "processed"
 # has to reach the HopsFS/HDFS ports directly. Default = direct Delta write (works from Colab / most clouds).
 WRITE_MODE = os.getenv("HOPS_WRITE_MODE", "delta").lower()
 RAW_FG, FEATURE_FG = "weather_aqi_raw", "weather_features"
-VERSION = 4 if WRITE_MODE == "stream" else 3
+TS_AS_LONG = WRITE_MODE == "stream"      # Hudi cannot compare timestamp event times when it merges rows -> store time as epoch milliseconds (bigint)
+VERSION = 5 if WRITE_MODE == "stream" else 3
+
+
+def ts_to_store(s: pd.Series) -> pd.Series:
+    """naive-UTC datetimes -> what is stored in the 'ts' column."""
+    s = pd.to_datetime(s)
+    return ((s - pd.Timestamp("1970-01-01")) // pd.Timedelta(milliseconds=1)).astype("int64") if TS_AS_LONG else s
+
+
+def ts_from_store(s: pd.Series) -> pd.Series:
+    """stored 'ts' column (bigint ms, naive or tz-aware datetime) -> tz-aware UTC datetimes."""
+    if pd.api.types.is_numeric_dtype(s):
+        return pd.to_datetime(s, unit="ms", utc=True)
+    return pd.to_datetime(s, utc=True)
+
+
+def ts_filter_value(ts):
+    """Value to compare the stored 'ts' column with in a query."""
+    ts = pd.Timestamp(ts)
+    ts = ts.tz_convert("UTC").tz_localize(None) if ts.tzinfo else ts
+    return int((ts - pd.Timestamp("1970-01-01")) // pd.Timedelta(milliseconds=1)) if TS_AS_LONG else ts.to_pydatetime()
 
 
 def fg_options():
@@ -45,7 +66,7 @@ def _to_hops(df: pd.DataFrame) -> pd.DataFrame:
     else:
         df.index.name = "ts"
         df = df.reset_index()
-    df["ts"] = pd.to_datetime(df["ts"], utc=True).dt.tz_localize(None)
+    df["ts"] = ts_to_store(pd.to_datetime(df["ts"], utc=True).dt.tz_localize(None))
     df.columns = [c.lower() for c in df.columns]
     # Hopsworks fixes the column types of a feature group on first insert. APIs return whole numbers
     # as ints one hour and floats the next, so every non-time column is always sent as float64.
@@ -56,7 +77,7 @@ def _to_hops(df: pd.DataFrame) -> pd.DataFrame:
 
 def _from_hops(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
-    df["ts"] = pd.to_datetime(df["ts"], utc=True)      # works whether Hopsworks returns naive or tz-aware times
+    df["ts"] = ts_from_store(df["ts"])      # works for bigint, naive and tz-aware times
     return df.sort_values("ts").set_index("ts").rename_axis("timestamp")
 
 
@@ -74,7 +95,7 @@ def _drop_existing(fs, name, df: pd.DataFrame) -> pd.DataFrame:
         existing = fs.get_feature_group(name, VERSION).select(["ts"]).read()
     except Exception:                                   # feature group does not exist yet / is empty
         return df
-    have = set(pd.to_datetime(existing["ts"], utc=True).dt.tz_localize(None))
+    have = set(ts_to_store(ts_from_store(existing["ts"]).dt.tz_localize(None)))
     return df[~df["ts"].isin(have)]
 
 

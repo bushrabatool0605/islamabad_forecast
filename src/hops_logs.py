@@ -18,8 +18,8 @@ from features import ROOT
 
 LOG_DIR = ROOT / "logs"
 LEDGER_FG, LOGS_FG = "forecast_ledger", "pipeline_logs"
-from hopsworks_utils import WRITE_MODE, fg_options
-VERSION = 2 if WRITE_MODE == "stream" else 1
+from hopsworks_utils import WRITE_MODE, fg_options, ts_to_store, ts_from_store, ts_filter_value
+VERSION = 3 if WRITE_MODE == "stream" else 1
 LEDGER_FILE = LOG_DIR / "forecast_ledger.csv"
 STATE_FILE = LOG_DIR / "ledger_state.json"
 LOG_FILES = {t: LOG_DIR / f"{t}.csv" for t in
@@ -41,7 +41,7 @@ def ledger_to_hops(df: pd.DataFrame) -> pd.DataFrame:
     df = df.drop_duplicates(["created_at", "metric", "target_time"])
     out = pd.DataFrame({
         "key": [_key(a, b, c) for a, b, c in zip(df["created_at"], df["metric"], df["target_time"])],
-        "ts": _naive_utc(df["created_at"]), "observed_at": _naive_utc(df["observed_at"]),
+        "ts": ts_to_store(_naive_utc(df["created_at"])), "observed_at": _naive_utc(df["observed_at"]),
         "target_time": _naive_utc(df["target_time"]), "metric": df["metric"].astype(str),
         "forecast": pd.to_numeric(df["forecast"], errors="coerce").astype("float64"),
         "model": df["model"].fillna("").astype(str), "run": df["run"].fillna("").astype(str),
@@ -50,7 +50,7 @@ def ledger_to_hops(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def ledger_from_hops(df: pd.DataFrame) -> pd.DataFrame:
-    out = pd.DataFrame({"created_at": df["ts"], "observed_at": df["observed_at"], "target_time": df["target_time"],
+    out = pd.DataFrame({"created_at": ts_from_store(df["ts"]), "observed_at": df["observed_at"], "target_time": df["target_time"],
                         "metric": df["metric"], "forecast": df["forecast"], "model": df["model"], "run": df["run"],
                         "status": df["status"], "note": df["note"]})
     for c in ("created_at", "observed_at", "target_time"):
@@ -67,7 +67,9 @@ def logs_to_hops(rows) -> pd.DataFrame:
         ts = (now if pd.isna(ts) else ts).tz_convert("UTC").tz_localize(None)
         payload = json.dumps(rec, default=str, sort_keys=True)
         out.append({"log_id": _key(log_type, payload), "ts": ts, "log_type": log_type, "payload": payload})
-    return pd.DataFrame(out, columns=["log_id", "ts", "log_type", "payload"]).drop_duplicates("log_id")   # no duplicate keys in one batch
+    df = pd.DataFrame(out, columns=["log_id", "ts", "log_type", "payload"]).drop_duplicates("log_id")   # no duplicate keys in one batch
+    df["ts"] = ts_to_store(df["ts"])
+    return df
 
 
 # ----------------------------------------------------------------------------- stores
@@ -81,10 +83,10 @@ class HopsLogStore:
 
     def _read(self, fg, since):
         try:
-            return fg.select_all().filter(fg.get_feature("ts") >= since).read()
+            return fg.select_all().filter(fg.get_feature("ts") >= ts_filter_value(since)).read()
         except Exception:                                   # filter syntax differs between versions: read all, filter here
             df = fg.read()
-            return df[pd.to_datetime(df["ts"], utc=True).dt.tz_localize(None) >= since]
+            return df[ts_from_store(df["ts"]).dt.tz_localize(None) >= since]
 
     def read_ledger(self, since):
         return self._read(self._fg(LEDGER_FG, "Forecast Ledger: every forecast of every run", "key"), since)
@@ -105,10 +107,10 @@ class MemoryLogStore:
         self.ledger, self.logs = pd.DataFrame(), pd.DataFrame()
 
     def read_ledger(self, since):
-        return self.ledger[self.ledger["ts"] >= since] if len(self.ledger) else self.ledger
+        return self.ledger[ts_from_store(self.ledger["ts"]).dt.tz_localize(None) >= since] if len(self.ledger) else self.ledger
 
     def read_logs(self, since):
-        return self.logs[self.logs["ts"] >= since] if len(self.logs) else self.logs
+        return self.logs[ts_from_store(self.logs["ts"]).dt.tz_localize(None) >= since] if len(self.logs) else self.logs
 
     def write_ledger(self, df):
         self.ledger = pd.concat([self.ledger, df]).drop_duplicates("key", keep="last")
@@ -134,7 +136,7 @@ def pull_state(store, now) -> dict:
     logs = store.read_logs(now - timedelta(days=DRIFT_LOG_DAYS))
     if len(logs):
         for log_type, grp in logs.groupby("log_type"):
-            recs = [json.loads(p) for p in grp.sort_values("ts")["payload"]]
+            recs = [json.loads(p) for p in grp.sort_values("ts")["payload"]]   # sorted by time (bigint or datetime)
             if log_type == "drift_log":                       # needed for the retrain cooldown
                 pd.DataFrame(recs).to_csv(LOG_FILES["drift_log"], index=False)
                 baseline["drift_log"] = len(recs)
