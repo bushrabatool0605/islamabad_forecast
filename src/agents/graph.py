@@ -34,6 +34,7 @@ class State(TypedDict, total=False):
     run_id: str
     now: str
     force_report: bool
+    degraded_note: str
     features: Any            # DataFrame, oldest -> newest
     forecast: Any            # long DataFrame (target_time, metric, forecast, model, ...)
     alerts: list
@@ -102,9 +103,11 @@ def forecast_node(state):
     df = state.get("features")                            # the hourly job passes the freshly built table
     if df is None:
         df = fc_mod.load_feature_table(state["source"])
-    out = fc_mod.forecast(df)
+    out = fc_mod.forecast(df, degraded_note=state.get("degraded_note"))
     fc_mod.save_forecast(out)                              # appends to the Forecast Ledger
     fb = out[out["status"] == "fallback"]["metric"].unique().tolist()
+    if state.get("degraded_note"):
+        log_decision(state, "forecast_agent", "forecast_degraded", state["degraded_note"])
     age = pd.Timestamp(state["now"]) - df.index[-1]
     stale = f" STALE data: latest observation is {age} old." if age > STALE_AFTER else ""
     log_decision(state, "forecast_agent", "forecast_issued",
@@ -114,6 +117,9 @@ def forecast_node(state):
 
 @_safe("alert_agent")
 def alert_node(state):
+    if state.get("forecast") is None:
+        log_decision(state, "alert_agent", "skipped", "no forecast available in this run")
+        return {"alerts": []}
     alerts = run_alert_agent(state["forecast"])
     src = pd.Series([a["text_source"] for a in alerts]).value_counts().to_dict() if alerts else {}
     log_decision(state, "alert_agent", f"{len(alerts)}_alerts", f"{[a['headline'] for a in alerts]} text sources: {src}")
@@ -121,6 +127,9 @@ def alert_node(state):
 
 
 def route_report(state):
+    if state.get("forecast") is None:
+        log_decision(state, "report_agent", "report_skipped", "no forecast available in this run")
+        return "skip"
     reason = report_reason(state)
     if reason:
         log_decision(state, "report_agent", "report_due", reason)
@@ -162,15 +171,17 @@ def build_graph():
     return g.compile()
 
 
-def run_graph(source="local", force_report=False, features_df=None):
+def run_graph(source="local", force_report=False, features_df=None, degraded_note=None):
     now = datetime.now(timezone.utc)
     state = {"source": source, "run_id": now.strftime("%Y%m%d_%H%M%S"), "now": now.isoformat(timespec="seconds"),
              "force_report": force_report, "ledger_state": load_ledger_state(), "errors": [], "alerts": []}
     if features_df is not None:
         state["features"] = features_df
+    if degraded_note:
+        state["degraded_note"] = degraded_note
     final = build_graph().invoke(state)
     ls = dict(final.get("ledger_state", {}))
-    alert_ok = not any(e.startswith(("alert_agent", "forecast_agent")) for e in final.get("errors", []))
+    alert_ok = not any(e.startswith(("alert_agent", "forecast_agent")) for e in final.get("errors", [])) and final.get("forecast") is not None
     if alert_ok:                                                 # remember today's alerts only if alert/forecast agents worked
         ls["alert_signature"] = alert_signature(final["alerts"])
     ls["last_run_at"] = state["now"]

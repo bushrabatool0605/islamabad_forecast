@@ -53,21 +53,25 @@ def long_gap_hours(window_ts: pd.Series, max_fill=6) -> pd.Series:
 
 
 def update_features(raw_history: pd.DataFrame, new_row: pd.DataFrame):
-    """Pure function (no I/O). Returns (raw table, feature rows to upsert)."""
+    """Pure function (no I/O). Returns (raw table, feature rows to STORE, feature rows for FORECASTING (continuous,
+    imputed gaps kept), number of imputed outage hours among the last 47 hours)."""
     raw = pd.concat([raw_history, new_row], ignore_index=True)
     raw["timestamp"] = pd.to_datetime(raw["timestamp"], utc=True)
     raw = raw.groupby("timestamp", as_index=False).last().sort_values("timestamp")   # newest value per hour wins
     window = raw[raw["timestamp"] > raw["timestamp"].max() - pd.Timedelta(hours=WINDOW_HOURS)]
     if len(window) < 48:
         print(f"WARNING: only {len(window)} hours of recent history; features and forecast will be incomplete")
-    feats = add_targets(build_features(window))
-    bad = long_gap_hours(window["timestamp"]).reindex(feats.index, fill_value=False)
-    if bad.any():                       # outage longer than 6h: never store invented rows or targets built from them
+    feats_all = add_targets(build_features(window))
+    bad = long_gap_hours(window["timestamp"]).reindex(feats_all.index, fill_value=False)
+    feats = feats_all.copy()
+    if bad.any():                       # outage longer than 6h: never STORE invented rows or targets built from them
         print(f"WARNING: {int(bad.sum())} hours inside an outage longer than 6h are NOT stored (no imputed training data)")
         tcols = [f"target_{m}" for m in METRICS]
         feats.loc[bad.shift(-HORIZON, fill_value=False).values, tcols] = float("nan")
         feats = feats[~bad.values]
-    return raw, feats.tail(UPSERT_ROWS)
+    # For FORECASTING the imputed rows are kept in memory so the table stays continuous (forecast is marked degraded)
+    imputed_recent = int(bad.iloc[-(HORIZON + 23):].sum())
+    return raw, feats.tail(UPSERT_ROWS), feats_all.tail(UPSERT_ROWS), imputed_recent
 
 
 # ----------------------------------------------------------------------------- stores
@@ -109,12 +113,15 @@ class HopsStore:
 def run_ingest(store, now=None):
     new_row, failed = fetch_now(now)
     history = store.read_raw()
-    raw, feats = update_features(history, new_row)
+    raw, feats, feats_fc, imputed_recent = update_features(history, new_row)
     store.write(new_row, feats)
+    last72 = raw[raw["timestamp"] > raw["timestamp"].max() - pd.Timedelta(hours=72)]
+    print(f"raw continuity: {len(last72)} of the last 72 hours have an observation; imputed outage hours in the last 47h: {imputed_recent}")
     n_targets = int(feats["target_aqi"].notna().sum())
     print(f"ingest {new_row['timestamp'].iloc[0]:%Y-%m-%d %H:%M} UTC | failed sources: {failed or 'none'} | "
           f"raw rows: {len(raw)} | upserted: {len(feats)} feature rows ({n_targets} with targets, {len(feats) - n_targets} forecast-only)")
-    return {"failed_sources": failed, "raw": raw, "features": feats, "new_row": new_row}
+    return {"failed_sources": failed, "raw": raw, "features": feats, "features_forecast": feats_fc,
+            "imputed_recent_hours": imputed_recent, "new_row": new_row}
 
 
 if __name__ == "__main__":

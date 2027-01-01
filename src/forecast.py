@@ -107,7 +107,7 @@ def naive_metric(metric, df, pos):
 
 
 # ----------------------------------------------------------------------------- main API
-def forecast(df: pd.DataFrame, registry=None) -> pd.DataFrame:
+def forecast(df: pd.DataFrame, registry=None, degraded_note=None) -> pd.DataFrame:
     """Return a long table: one row per (target_time, metric)."""
     registry = load_registry() if registry is None else registry
     n = len(df)
@@ -120,7 +120,7 @@ def forecast(df: pd.DataFrame, registry=None) -> pd.DataFrame:
     created = datetime.now(timezone.utc).isoformat(timespec="seconds")
     rows = []
     for m in METRICS:
-        entry, status, note = registry.get(m), "ok", ""
+        entry, status, note = registry.get(m), ("degraded" if degraded_note else "ok"), (degraded_note or "")
         try:
             if not entry:
                 raise RuntimeError("no model in registry")

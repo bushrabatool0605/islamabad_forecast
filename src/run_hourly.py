@@ -55,7 +55,9 @@ def main(store_kind="hopsworks", pull_models=True, logstore=None, now=None):
                  f"failed sources: {res['failed_sources'] or 'none'}")
 
     hist = store.read_features() if store_kind == "hopsworks" else fc_mod.load_feature_table("local")
-    features = merge_features(hist, res["features"])
+    features = merge_features(hist, res["features_forecast"])      # continuous table (imputed gaps kept in memory only)
+    degraded = (f"{res['imputed_recent_hours']} imputed outage hours among the last 47 hours of input data"
+                if res["imputed_recent_hours"] else None)
 
     if mr is not None:
         try:
@@ -64,7 +66,7 @@ def main(store_kind="hopsworks", pull_models=True, logstore=None, now=None):
         except Exception as e:
             print(f"WARNING model pull failed ({type(e).__name__}: {str(e)[:100]}); forecast uses what is on disk / naive fallback")
 
-    final = run_graph(source="local", features_df=features)
+    final = run_graph(source="local", features_df=features, degraded_note=degraded)
 
     if logstore is not None:
         try:
