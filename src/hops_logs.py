@@ -19,13 +19,18 @@ from features import ROOT
 LOG_DIR = ROOT / "logs"
 LEDGER_FG, LOGS_FG = "forecast_ledger", "pipeline_logs"
 from hopsworks_utils import WRITE_MODE, fg_options, ts_to_store, ts_from_store, ts_filter_value
-VERSION = 3 if WRITE_MODE == "stream" else 1
+VERSION = 4 if WRITE_MODE == "stream" else 1
 LEDGER_FILE = LOG_DIR / "forecast_ledger.csv"
 STATE_FILE = LOG_DIR / "ledger_state.json"
 LOG_FILES = {t: LOG_DIR / f"{t}.csv" for t in
              ["agent_calls", "failure_log", "drift_log", "drift_checks", "agent_decisions", "alerts", "reports", "team_notifications"]}
 LEDGER_COLS = ["created_at", "observed_at", "target_time", "metric", "forecast", "model", "run", "status", "note"]
 LEDGER_DAYS, DRIFT_LOG_DAYS = 8, 3
+# Hopsworks fixes the maximum length of every string column (online varchar) at the FIRST insert and later raises
+# "String length exceeded" when a log line is longer (LLM prompts/responses differ in length every hour).
+# These groups are offline only, so that online limit is irrelevant and the check is switched off.
+NO_ONLINE_LIMITS = {"online_schema_validation": False}
+MAX_TEXT = 60000
 
 
 def _naive_utc(s):
@@ -65,6 +70,7 @@ def logs_to_hops(rows) -> pd.DataFrame:
         rec = {k: (None if (isinstance(v, float) and pd.isna(v)) else v) for k, v in rec.items()}
         ts = pd.to_datetime(rec.get("timestamp") or rec.get("created_at") or rec.get("checked_at") or now, utc=True, errors="coerce")
         ts = (now if pd.isna(ts) else ts).tz_convert("UTC").tz_localize(None)
+        rec = {k: (v[:MAX_TEXT] + "...[cut]" if isinstance(v, str) and len(v) > MAX_TEXT else v) for k, v in rec.items()}
         payload = json.dumps(rec, default=str, sort_keys=True)
         out.append({"log_id": _key(log_type, payload), "ts": ts, "log_type": log_type, "payload": payload})
     df = pd.DataFrame(out, columns=["log_id", "ts", "log_type", "payload"]).drop_duplicates("log_id")   # no duplicate keys in one batch
@@ -78,8 +84,9 @@ class HopsLogStore:
         self.fs = fs
 
     def _fg(self, name, desc, pk):
+        # offline only: logs are read by the dashboard and by the next hourly run, never from the online store
         return self.fs.get_or_create_feature_group(name=name, version=VERSION, description=desc, primary_key=[pk],
-                                                   event_time="ts", online_enabled=True, **fg_options())
+                                                   event_time="ts", online_enabled=False, **fg_options())
 
     def _read(self, fg, since):
         try:
@@ -95,10 +102,10 @@ class HopsLogStore:
         return self._read(self._fg(LOGS_FG, "Agent and pipeline logs (JSON payload per log_type)", "log_id"), since)
 
     def write_ledger(self, df):
-        self._fg(LEDGER_FG, "Forecast Ledger: every forecast of every run", "key").insert(df, write_options={"wait_for_job": False})
+        self._fg(LEDGER_FG, "Forecast Ledger: every forecast of every run", "key").insert(df, write_options={"wait_for_job": False}, validation_options=NO_ONLINE_LIMITS)
 
     def write_logs(self, df):
-        self._fg(LOGS_FG, "Agent and pipeline logs (JSON payload per log_type)", "log_id").insert(df, write_options={"wait_for_job": False})
+        self._fg(LOGS_FG, "Agent and pipeline logs (JSON payload per log_type)", "log_id").insert(df, write_options={"wait_for_job": False}, validation_options=NO_ONLINE_LIMITS)
 
 
 class MemoryLogStore:

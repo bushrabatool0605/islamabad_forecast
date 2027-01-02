@@ -47,7 +47,8 @@ def main(store_kind="hopsworks", pull_models=True, logstore=None, now=None):
             baseline = pull_state(logstore, now)
             print(f"restored state: {baseline}")
         except Exception as e:
-            print(f"WARNING could not restore state from the Feature Store ({type(e).__name__}: {str(e)[:100]})")
+            print(f"WARNING could not restore state from the Feature Store ({type(e).__name__}: {str(e)[:3000]})")
+            traceback.print_exc()
 
     res = run_ingest(store, now)                                   # an ingest failure stops the job (non-zero exit)
     log_decision({"run_id": now.strftime("%Y%m%d_%H%M%S")}, "ingestion",
@@ -64,7 +65,7 @@ def main(store_kind="hopsworks", pull_models=True, logstore=None, now=None):
             from hops_registry import pull
             pull(mr)
         except Exception as e:
-            print(f"WARNING model pull failed ({type(e).__name__}: {str(e)[:100]}); forecast uses what is on disk / naive fallback")
+            print(f"WARNING model pull failed ({type(e).__name__}: {str(e)[:3000]}); forecast uses what is on disk / naive fallback")
 
     final = run_graph(source="local", features_df=features, degraded_note=degraded)
 
@@ -72,7 +73,8 @@ def main(store_kind="hopsworks", pull_models=True, logstore=None, now=None):
         try:
             push_new(logstore, baseline)
         except Exception as e:
-            print(f"WARNING could not store logs ({type(e).__name__}: {str(e)[:100]})")
+            print(f"WARNING could not store logs ({type(e).__name__}: {str(e)[:3000]})")
+            traceback.print_exc()
 
     set_github_output(retrain=final.get("retrain_requested", False))
     print(f"done | agent errors: {final.get('errors') or 'none'} | retrain requested: {final.get('retrain_requested')}")

@@ -1,0 +1,25 @@
+name: registry-check
+
+on:
+  workflow_dispatch:           # manual only: lists every registered model version and whether the hourly environment can load it
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HOPS_WRITE_MODE: stream
+      HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+      HOPSWORKS_HOST: ${{ secrets.HOPSWORKS_HOST }}
+      HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-hourly.txt
+      - run: pip install -r requirements-hourly.txt
+      - name: list registry versions and test-load each one here
+        working-directory: src
+        run: python hops_registry.py list --check

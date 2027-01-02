@@ -31,6 +31,8 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: pip install -r requirements.txt
+      - name: library versions (pickled models only load with the same scikit-learn version)
+        run: python -c "import sklearn, numpy, pandas, statsmodels, hopsworks; print('sklearn', sklearn.__version__, '| numpy', numpy.__version__, '| pandas', pandas.__version__, '| statsmodels', statsmodels.__version__, '| hopsworks', hopsworks.__version__)"
       - name: train all models (reason - ${{ github.event.inputs.reason || 'schedule' }})
         working-directory: src
         run: python train.py --source hopsworks

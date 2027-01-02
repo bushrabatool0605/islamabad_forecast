@@ -126,7 +126,7 @@ def forecast(df: pd.DataFrame, registry=None, degraded_note=None) -> pd.DataFram
                 raise RuntimeError("no model in registry")
             values, model_name, run = predict_metric(m, entry, df, pos), entry["model"], entry["run"]
         except Exception as e:                      # fallback so the pipeline never stops
-            values, model_name, run, status, note = naive_metric(m, df, pos), "naive_24h", None, "fallback", f"{type(e).__name__}: {e}"[:120]
+            values, model_name, run, status, note = naive_metric(m, df, pos), "naive_24h", None, "fallback", f"{(entry or {}).get('model')}@{(entry or {}).get('run')}: {type(e).__name__}: {e}"[:300]
             print(f"WARNING {m}: using naive fallback ({note})")
         for k, p in enumerate(pos):
             rows.append({"created_at": created, "observed_at": df.index[p], "target_time": df.index[p] + pd.Timedelta(hours=HORIZON),
