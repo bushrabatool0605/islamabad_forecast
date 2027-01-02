@@ -87,6 +87,8 @@ def _lstm(run, t, df, pos):
 
 
 def _reg_predict(run, key, t, df, pos):
+    if key == "naive_24h":                       # registered when no model beats the baseline: value of 24 hours ago
+        return _clip(t, df[t].values[pos])
     if key == "sarimax":
         return _sarimax(run, t, df, pos)
     if key == "lstm":

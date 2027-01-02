@@ -36,6 +36,29 @@ def fetch_now(now=None):
     return pd.DataFrame([row]).reindex(columns=RAW_COLUMNS), failed     # always the full raw schema (missing source = NaN)
 
 
+CATCHUP_HOURS = 24 * 7
+
+
+def catch_up(history: pd.DataFrame, now, fetch=None):
+    """GitHub's scheduler skips runs, so some hours were never observed. Fill the missing hours of the last 7 days
+    from Open-Meteo (the same source as the backfill). Returns (rows to add, number of missing hours)."""
+    now = pd.Timestamp(now).floor("h")
+    expected = pd.date_range(now - pd.Timedelta(hours=CATCHUP_HOURS), now - pd.Timedelta(hours=1), freq="h")
+    have = set(pd.to_datetime(history["timestamp"], utc=True)) if len(history) else set()
+    missing = [t for t in expected if t not in have]
+    if not missing:
+        return pd.DataFrame(columns=RAW_COLUMNS), 0
+    try:
+        import backfill
+        rows = (fetch or backfill.fetch_recent)(days=8)
+        rows["timestamp"] = pd.to_datetime(rows["timestamp"], utc=True)
+        got = rows[rows["timestamp"].isin(missing)].reindex(columns=RAW_COLUMNS)
+        return got, len(missing)
+    except Exception as e:
+        print(f"WARNING catch-up from Open-Meteo failed ({type(e).__name__}: {str(e)[:200]}); gaps stay imputed")
+        return pd.DataFrame(columns=RAW_COLUMNS), len(missing)
+
+
 def add_targets(feats: pd.DataFrame) -> pd.DataFrame:
     out = feats.copy()
     for m in METRICS:
@@ -113,15 +136,18 @@ class HopsStore:
 def run_ingest(store, now=None):
     new_row, failed = fetch_now(now)
     history = store.read_raw()
-    raw, feats, feats_fc, imputed_recent = update_features(history, new_row)
-    store.write(new_row, feats)
+    catch, n_missing = catch_up(history, new_row["timestamp"].iloc[0])
+    to_store = pd.concat([catch, new_row], ignore_index=True) if len(catch) else new_row
+    raw, feats, feats_fc, imputed_recent = update_features(history, to_store)
+    store.write(to_store, feats)
+    print(f"catch-up: {n_missing} hours of the last 7 days had no observation, {len(catch)} filled from Open-Meteo")
     last72 = raw[raw["timestamp"] > raw["timestamp"].max() - pd.Timedelta(hours=72)]
     print(f"raw continuity: {len(last72)} of the last 72 hours have an observation; imputed outage hours in the last 47h: {imputed_recent}")
     n_targets = int(feats["target_aqi"].notna().sum())
     print(f"ingest {new_row['timestamp'].iloc[0]:%Y-%m-%d %H:%M} UTC | failed sources: {failed or 'none'} | "
           f"raw rows: {len(raw)} | upserted: {len(feats)} feature rows ({n_targets} with targets, {len(feats) - n_targets} forecast-only)")
     return {"failed_sources": failed, "raw": raw, "features": feats, "features_forecast": feats_fc,
-            "imputed_recent_hours": imputed_recent, "new_row": new_row}
+            "imputed_recent_hours": imputed_recent, "catchup_missing": n_missing, "catchup_filled": len(catch), "new_row": new_row}
 
 
 if __name__ == "__main__":

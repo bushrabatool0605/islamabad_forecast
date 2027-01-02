@@ -53,7 +53,7 @@ def main(store_kind="hopsworks", pull_models=True, logstore=None, now=None):
     res = run_ingest(store, now)                                   # an ingest failure stops the job (non-zero exit)
     log_decision({"run_id": now.strftime("%Y%m%d_%H%M%S")}, "ingestion",
                  "ingest_ok" if not res["failed_sources"] else "ingest_partial",
-                 f"failed sources: {res['failed_sources'] or 'none'}")
+                 f"failed sources: {res['failed_sources'] or 'none'}; catch-up: {res['catchup_filled']} of {res['catchup_missing']} missing hours filled")
 
     hist = store.read_features() if store_kind == "hopsworks" else fc_mod.load_feature_table("local")
     features = merge_features(hist, res["features_forecast"])      # continuous table (imputed gaps kept in memory only)

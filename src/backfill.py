@@ -50,11 +50,13 @@ def fetch_history() -> pd.DataFrame:
     df = w.join(a, how="outer")
     now = pd.Timestamp(datetime.now(timezone.utc)).floor("h")
     df = df[df.index <= now]  # drop future hours
+    return _to_raw(df)
 
-    rain_prob = df["precipitation_probability"]
-    rain_prob = rain_prob.fillna((df["precipitation"] > 0).astype(float) * 100)
 
-    raw = pd.DataFrame({
+def _to_raw(df: pd.DataFrame) -> pd.DataFrame:
+    """Open-Meteo hourly columns -> the raw schema used everywhere else (same as the live ingestion)."""
+    rain_prob = df["precipitation_probability"].fillna((df["precipitation"] > 0).astype(float) * 100)
+    return pd.DataFrame({
         "timestamp": df.index,
         "ow_temp": df["temperature_2m"].values,
         "ow_humidity": df["relative_humidity_2m"].values,
@@ -67,7 +69,20 @@ def fetch_history() -> pd.DataFrame:
         "om_uv_index": df["uv_index"].values,
         "om_rain_prob": rain_prob.values,
     })
-    return raw
+
+
+def fetch_recent(days=8) -> pd.DataFrame:
+    """Last `days` days from Open-Meteo in the raw schema. The hourly job uses it to fill hours that a skipped
+    scheduled run never observed."""
+    w = _get("https://api.open-meteo.com/v1/forecast",
+             ["temperature_2m", "relative_humidity_2m", "precipitation", "precipitation_probability",
+              "wind_speed_10m", "wind_direction_10m"],
+             past_days=days, forecast_days=1, wind_speed_unit="ms")
+    a = _get("https://air-quality-api.open-meteo.com/v1/air-quality", ["pm10", "pm2_5", "us_aqi", "uv_index"],
+             past_days=days, forecast_days=1)
+    df = w.join(a, how="outer")
+    df = df[df.index <= pd.Timestamp(datetime.now(timezone.utc)).floor("h")]
+    return _to_raw(df)
 
 
 def make_targets(feats: pd.DataFrame):

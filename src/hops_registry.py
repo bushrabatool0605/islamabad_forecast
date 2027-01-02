@@ -102,7 +102,9 @@ def build_bundle(metric, entry, out_dir: Path):
     """Copy only what this metric's model needs, in the same layout forecast.py reads."""
     run_dir, key, targets = MODELS_DIR / "runs" / entry["run"], entry["model"], reg_targets_for(metric)
     out_dir.mkdir(parents=True, exist_ok=True)
-    if key == "sarimax":
+    if key == "naive_24h":
+        pass                                            # nothing to store: the forecast is the value of 24 hours ago
+    elif key == "sarimax":
         meta = json.load(open(run_dir / "sarimax_params.json"))
         meta["params"] = {t: meta["params"][t] for t in targets}
         json.dump(meta, open(out_dir / "sarimax_params.json", "w"))
@@ -125,7 +127,7 @@ def push(mr, run=None):
             print(f"  {m:15s} skipped (this run did not produce a new best model)")
             continue
         try:
-            new_skill = entry["rmse"] / entry["naive_rmse"] if entry.get("naive_rmse") else float("inf")
+            new_skill = 1.0 if entry["model"] == "naive_24h" else (entry["rmse"] / entry["naive_rmse"] if entry.get("naive_rmse") else float("inf"))
             cur_model, _, skipped = best_loadable(mr, m)
             for v, why in skipped:
                 print(f"  {m:15s} note: registry version {v} cannot be loaded here ({why}); ignored for the comparison")

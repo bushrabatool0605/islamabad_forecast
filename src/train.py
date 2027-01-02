@@ -190,18 +190,22 @@ def run_lstm(df, cut, origins, run_dir):
 
 # ----------------------------------------------------------------------------- registry
 def update_registry(candidates, naive_rmse, run_id):
-    """Replace the current model of a metric ONLY if the new one has a lower validation RMSE."""
+    """Replace the current model of a metric ONLY if the new one is better. 'Better' = lower RMSE / naive RMSE,
+    because absolute RMSE depends on the validation period. 'naive_24h' is registered when no model beats the baseline."""
     path = MODELS_DIR / "registry.json"
     reg = json.load(open(path)) if path.exists() else {}
     for m, (key, rmse) in candidates.items():
         new = {"model": key, "rmse": round(float(rmse), 4), "naive_rmse": round(float(naive_rmse[m]), 4), "run": run_id}
+        new_skill = 1.0 if key == "naive_24h" else (new["rmse"] / new["naive_rmse"] if new["naive_rmse"] else float("inf"))
         old = reg.get(m)
+        old_skill = (old["rmse"] / old["naive_rmse"] if old.get("naive_rmse") else old["rmse"]) if old else None
+        note = " [no model beat the naive baseline on this validation window]" if key == "naive_24h" else ""
         if old is None:
-            reg[m] = new; print(f"  {m:15s} registered   -> {key} (rmse {new['rmse']})")
-        elif new["rmse"] < old["rmse"]:
-            reg[m] = new; print(f"  {m:15s} REPLACED     {old['model']} ({old['rmse']}) -> {key} ({new['rmse']})")
+            reg[m] = new; print(f"  {m:15s} registered   -> {key} (rmse/naive {new_skill:.3f}){note}")
+        elif new_skill < old_skill:
+            reg[m] = new; print(f"  {m:15s} REPLACED     {old['model']} ({old_skill:.3f}) -> {key} ({new_skill:.3f})")
         else:
-            print(f"  {m:15s} kept         {old['model']} ({old['rmse']}); new {key} ({new['rmse']}) not better")
+            print(f"  {m:15s} kept         {old['model']} ({old_skill:.3f}); new {key} ({new_skill:.3f}) not better{note}")
     json.dump(reg, open(path, "w"), indent=2)
 
 
@@ -246,6 +250,8 @@ def main(source, use_sarimax, use_lstm):
     models_only = rmse.drop(columns="naive_24h")
     best = models_only.idxmin(axis=1)
     best_rmse = models_only.min(axis=1)
+    worse = best_rmse >= rmse["naive_24h"]                 # nothing beat the naive baseline on this validation window
+    best[worse], best_rmse[worse] = "naive_24h", rmse["naive_24h"][worse]
     gain = ((1 - best_rmse / rmse["naive_24h"]) * 100).replace([np.inf, -np.inf], np.nan)
     print("\nBest model per metric and improvement over the naive baseline:")
     print(pd.DataFrame({"best": best, "rmse": best_rmse.round(3), "improvement_vs_naive_%": gain.round(1)}).to_string())

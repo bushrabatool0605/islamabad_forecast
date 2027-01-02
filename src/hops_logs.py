@@ -90,9 +90,17 @@ class HopsLogStore:
 
     def _read(self, fg, since):
         try:
-            return fg.select_all().filter(fg.get_feature("ts") >= ts_filter_value(since)).read()
+            ts_feature = fg.get_feature("ts")
+            if ts_feature is None:                           # group has no schema yet (nothing stored so far)
+                return pd.DataFrame(columns=["ts"])
+            return fg.select_all().filter(ts_feature >= ts_filter_value(since)).read()
         except Exception:                                   # filter syntax differs between versions: read all, filter here
-            df = fg.read()
+            try:
+                df = fg.read()
+            except Exception:
+                return pd.DataFrame(columns=["ts"])          # nothing readable yet
+            if df is None or len(df) == 0:
+                return pd.DataFrame(columns=["ts"])
             return df[ts_from_store(df["ts"]).dt.tz_localize(None) >= since]
 
     def read_ledger(self, since):
